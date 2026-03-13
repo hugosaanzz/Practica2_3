@@ -1,0 +1,156 @@
+
+# Práctica 2_3: Medidor de Frecuencia con Cola Circular y Servidor Web en ESP32
+
+## 📌 Descripción del proyecto
+Este proyecto implementa un **medidor de frecuencia de señales digitales** utilizando un **ESP32**. El sistema mide el tiempo entre pulsos de una señal conectada a un pin GPIO, almacena los periodos en una **cola circular** y calcula en tiempo real la **frecuencia máxima, mínima y promedio**. Los resultados se muestran en una **página web** accesible desde cualquier dispositivo conectado a la misma red WiFi.
+
+## 🧠 Conceptos clave aplicados
+- **Interrupción por GPIO**: Se dispara en cada flanco de subida (RISING) de la señal de entrada.
+- **Medición de tiempo**: Uso de `micros()` para medir periodos con precisión de microsegundos.
+- **Cola circular (buffer circular)** : Estructura de datos FIFO que almacena las últimas N muestras de periodo.
+- **Punteros de llenado y vaciado**: Controlan el flujo de datos en la cola circular.
+- **Secciones críticas**: Protección de variables compartidas entre la ISR y el loop principal.
+- **Servidor web asíncrono**: Genera una interfaz web que se actualiza automáticamente.
+- **Comunicación en tiempo real**: Uso de fetch API para actualizar datos sin recargar la página.
+
+## 🔌 Conexiones necesarias
+| ESP32 | Señal a medir |
+|-------|---------------|
+| GPIO4 | Entrada de la señal digital (pulsos) |
+| GND   | Referencia común con la señal |
+
+> **Nota:** La señal debe ser de nivel lógico 3.3V (típico de Arduino/ESP32). Para señales de mayor voltaje, usa un divisor de tensión.
+
+## 🖥️ Qué verás en el Monitor Serie
+Cuando el ESP32 se inicia y se conecta al WiFi, verás algo como esto:
+=================================
+Medidor de Frecuencia con Cola Circular
+=================================
+Conectando a WiFi...
+✅ Conectado a WiFi!
+📡 Dirección IP: 192.168.1.35
+🌐 Servidor web iniciado
+Abre un navegador y visita: http://192.168.1.35
+=================================
+
+📊 Fmax: 100.23 Hz | Fmin: 99.87 Hz | Fprom: 100.05 Hz | Muestras: 45
+📊 Fmax: 100.25 Hz | Fmin: 99.82 Hz | Fprom: 100.02 Hz | Muestras: 67
+📊 Fmax: 100.31 Hz | Fmin: 99.79 Hz | Fprom: 100.01 Hz | Muestras: 89
+
+
+### 🔍 Detalles de la salida serie:
+- **Cada 5 segundos** aparece una línea con las frecuencias actualizadas.
+- **Fmax**: Valor más alto medido hasta el momento.
+- **Fmin**: Valor más bajo medido hasta el momento.
+- **Fprom**: Promedio de todas las muestras almacenadas.
+- **Muestras**: Número total de pulsos medidos desde el inicio.
+
+## 🌐 Qué verás en el navegador web
+Abre cualquier navegador y escribe la IP que apareció en el monitor serie. Verás una página como esta:
+
+📊 Medidor de Frecuencia con ESP32 │
+├─────────────────────────────────────┤
+│ 🔺 Frecuencia Máxima │
+│ 100.31 Hz │
+├─────────────────────────────────────┤
+│ 🔻 Frecuencia Mínima │
+│ 99.79 Hz │
+├─────────────────────────────────────┤
+│ 📈 Frecuencia Promedio │
+│ 100.01 Hz │
+├─────────────────────────────────────┤
+│ [🔄 Actualizar Ahora] │
+│ Actualización automática cada 2s │
+
+
+### 🔍 Detalles de la página web:
+- Los valores se **actualizan automáticamente cada 2 segundos**.
+- Puedes hacer clic en **"Actualizar Ahora"** para forzar una actualización.
+- La interfaz es **responsive**, funciona en móviles y ordenadores.
+- Los datos se obtienen mediante **peticiones fetch** a un endpoint JSON.
+
+## ⚙️ Funcionamiento interno (sin código)
+
+### 1. Medición de periodos
+- Cada vez que la señal de entrada pasa de LOW a HIGH (flanco de subida), se ejecuta una **ISR (Interrupt Service Routine)** .
+- La ISR captura el tiempo actual con `micros()` y calcula la diferencia con el último pulso, obteniendo así el **periodo en microsegundos**.
+
+### 2. Almacenamiento en cola circular
+- El periodo medido se guarda en un **array circular** de tamaño fijo (por defecto 20 muestras).
+- Un **puntero de llenado** indica la próxima posición libre.
+- Un **puntero de vaciado** indica la próxima muestra a procesar.
+- Cuando la cola se llena, se sobrescribe la muestra más antigua (comportamiento FIFO).
+
+### 3. Cálculo de frecuencias
+- Periódicamente, el programa **procesa las muestras pendientes** en la cola.
+- Convierte cada periodo a frecuencia: **f = 1.000.000 / periodo_us** (frecuencia en Hz).
+- Actualiza los valores de:
+  - **Frecuencia máxima** si la nueva frecuencia es mayor.
+  - **Frecuencia mínima** si la nueva frecuencia es menor.
+  - **Frecuencia promedio** recalculando la media de todas las muestras en la cola.
+
+### 4. Protección de datos compartidos
+- Las variables modificadas en la ISR y leídas en el loop principal están protegidas con **secciones críticas** (`portMUX_TYPE`) para evitar condiciones de carrera.
+
+### 5. Servidor web y visualización
+- El ESP32 crea un **servidor web** con dos rutas:
+  - **`/`**: Sirve la página HTML con la interfaz gráfica.
+  - **`/datos`**: Devuelve un JSON con los valores actuales de frecuencia.
+- La página web contiene **JavaScript** que:
+  - Realiza peticiones cada 2 segundos al endpoint `/datos`.
+  - Actualiza los valores en pantalla sin recargar la página.
+  - Permite actualización manual con un botón.
+
+## 🧪 Cómo probar el proyecto
+
+### Paso 1: Conexión de la señal
+Conecta una señal digital al **GPIO4**:
+- **Opción A (generador de funciones)** : Configura una onda cuadrada de frecuencia conocida (ej: 100 Hz, 1 kHz).
+- **Opción B (otro ESP32)** : Programa otro ESP32 para generar una onda cuadrada.
+- **Opción C (pulsador)** : Conecta un pulsador a GND y púlsalo rítmicamente (para pruebas cualitativas).
+
+### Paso 2: Alimentación y conexión
+1. Conecta el ESP32 al ordenador por USB.
+2. Sube el código y abre el Monitor Serie.
+
+### Paso 3: Visualización de resultados
+1. Anota la **dirección IP** que aparece en el monitor.
+2. Abre un navegador y accede a `http://[IP_DEL_ESP32]`.
+3. Observa cómo los valores se actualizan en tiempo real.
+
+### Paso 4: Prueba con diferentes frecuencias
+Si tienes generador, varía la frecuencia y observa cómo se actualizan:
+- **Fmax** debe reflejar el valor más alto medido.
+- **Fmin** debe reflejar el valor más bajo medido.
+- **Fprom** debe acercarse al valor medio de las frecuencias generadas.
+
+## 📊 Ejemplo de comportamiento esperado
+
+| Señal de entrada | Fmax | Fmin | Fprom |
+|------------------|------|------|-------|
+| 100 Hz estable | ~100 Hz | ~100 Hz | ~100 Hz |
+| 100 Hz con 10 Hz de variación | ~110 Hz | ~90 Hz | ~100 Hz |
+| Pulsaciones manuales | Variable | Variable | Promedio del ritmo |
+
+## ⚠️ Notas importantes
+- La precisión de la medición depende de la estabilidad de la señal de entrada.
+- El tamaño de la cola (20 muestras) afecta al promedio: a más muestras, más suave pero menos sensible a cambios rápidos.
+- Sin señal conectada, el GPIO4 puede captar ruido y mostrar frecuencias aleatorias (normal).
+- La página web solo es accesible **en la misma red WiFi** que el ESP32.
+
+## 🔬 Experimentos adicionales
+1. **Cambiar tamaño de cola**: Modifica `TAMANO_COLA` para ver cómo afecta a la suavidad del promedio.
+2. **Añadir gráfica**: Integra Chart.js para mostrar la evolución de la frecuencia.
+3. **Reset de estadísticas**: Añade un botón en la web para reiniciar Fmax y Fmin.
+4. **Modo de interrupción**: Prueba con FALLING en lugar de RISING.
+
+## 📚 Referencias
+- [Documentación de interrupciones en ESP32](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/gpio.html)
+- [Servidor web en ESP32](https://github.com/esp8266/Arduino/tree/master/libraries/ESP8266WebServer)
+- [Colas circulares (buffer circular)](https://es.wikipedia.org/wiki/Búfer_circular)
+
+---
+
+**Autor:** Hugo Sanz Lozano
+**Asignatura:** Procesadores Digitales 
+**Fecha:** 16/03/2026
